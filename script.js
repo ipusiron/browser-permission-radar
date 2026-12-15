@@ -549,7 +549,13 @@ import { t, setLang, getLang, applyI18n, pickInitialLang, readStoredLang, storeL
       if (!('serviceWorker' in navigator)) return log('log.cleanup.none');
       const regs = await navigator.serviceWorker.getRegistrations();
       let n = 0;
-      for (const r of regs) { if (await r.unregister()) n += 1; }
+      const scope = new URL('./', location.href).href;
+      const ownScript = new URL('sw.js', scope).href;
+      for (const r of regs) {
+        const workers = [r.installing, r.waiting, r.active].filter(Boolean);
+        if (r.scope !== scope || !workers.length || workers.some(worker => worker.scriptURL !== ownScript)) continue;
+        if (await r.unregister()) n += 1;
+      }
       log(n ? 'log.cleanup.ok' : 'log.cleanup.none', { n });
     },
   };
@@ -656,6 +662,8 @@ import { t, setLang, getLang, applyI18n, pickInitialLang, readStoredLang, storeL
   const importStatus = document.getElementById('importStatus');
   const compareTableWrap = document.getElementById('compareTableWrap');
   const MAX_IMPORTS = 4;
+  let importRevision = 0;
+  let compareRevision = 0;
   let imported = [];  // {label, states}
   let importMessages = [];  // {k, p}（言語を切り替えたら描き直す）
 
@@ -702,12 +710,12 @@ import { t, setLang, getLang, applyI18n, pickInitialLang, readStoredLang, storeL
   }
 
   async function updateCompare() {
+    const revision = ++compareRevision;
     const e = exposure(lastResults);
     exposureText.textContent = t('compare.exposure', e);
     const sig = signature(lastResults);
     sigTextEl.textContent = sig.split(';').join('\n');
-    const hex = await sha256Hex(sig);
-    sigHashEl.textContent = hex ? hex.slice(0, 16) : t('compare.hashUnavailable');
+    sigHashEl.textContent = '';
 
     const base = baselineSelect.value ? BASELINES[baselineSelect.value] : null;
     if (!base) {
@@ -719,6 +727,8 @@ import { t, setLang, getLang, applyI18n, pickInitialLang, readStoredLang, storeL
         : t('compare.noChanges');
     }
     renderCompareTable();
+    const hex = await sha256Hex(sig).catch(() => null);
+    if (revision === compareRevision) sigHashEl.textContent = hex ? hex.slice(0, 16) : t('compare.hashUnavailable');
   }
 
   baselineSelect.value = guessBaseline(navigator.userAgent) || '';
@@ -742,23 +752,30 @@ import { t, setLang, getLang, applyI18n, pickInitialLang, readStoredLang, storeL
 
   importFile.addEventListener('change', async () => {
     const files = [...importFile.files];
+    importFile.value = '';
+    if (!files.length) return;
+    const revision = importRevision;
     const messages = [];  // {k, p}
     let added = 0;
     for (const f of files) {
       const name = cleanLabel(f.name);
       if (imported.length >= MAX_IMPORTS) { messages.push(K('compare.limit')); break; }
       if (f.size > MAX_IMPORT_BYTES) { messages.push(K('compare.error', { name, reason: K('compare.error.size') })); continue; }
-      const res = parseImport(await f.text());
+      let text;
+      try { text = await f.text(); } catch { text = null; }
+      if (revision !== importRevision) return;
+      if (imported.length >= MAX_IMPORTS) { messages.push(K('compare.limit')); break; }
+      const res = parseImport(text);
       if (!res.ok) { messages.push(K('compare.error', { name, reason: K(`compare.error.${res.error}`) })); continue; }
       imported.push({ label: res.data.label || name, states: res.data.states });
       added += 1;
     }
-    importFile.value = '';
     setImportStatus([K('compare.loaded', { n: added }), ...messages]);
     updateCompare();
   });
 
   document.getElementById('importClear').addEventListener('click', () => {
+    importRevision++;
     imported = [];
     setImportStatus([K('compare.cleared')]);
     updateCompare();

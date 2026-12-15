@@ -8,6 +8,26 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
 const script = readFileSync(join(ROOT, 'script.js'), 'utf8');
 
+test('Cleanup は自分のスコープとスクリプトが一致した登録だけ解除する', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const fn = script.slice(script.indexOf('cleanupSW: async'), script.indexOf('  },', script.indexOf('cleanupSW: async')) + 3);
+  const scope = 'https://example.test/tool/';
+  const worker = { scriptURL: scope + 'sw.js' };
+  const other = { scriptURL: scope + 'old.js' };
+  const calls = [];
+  const regs = [{ scope, active: worker }, { scope: scope + 'sub/', active: worker }, { scope, waiting: other, active: worker }, { scope }];
+  regs.forEach((r, i) => { r.unregister = async () => calls.push(i); });
+  const env = { navigator: { serviceWorker: { getRegistrations: async () => regs } }, URL, location: { href: scope + '?lang=en' }, log() {} };
+  await runInNewContext('({' + fn + '}).cleanupSW()', env);
+  assert.deepEqual(calls, [0]);
+});
+
+test('比較結果はクリア後の遅い読込を無視し、失敗しても比較表を更新する', () => {
+  assert.match(script, /await f\.text\(\).*\n\s*if \(revision !== importRevision\) return/);
+  assert.match(script, /importRevision\+\+;\s*imported = \[\]/);
+  assert.match(script, /renderCompareTable\(\);\s*const hex = await sha256Hex\(sig\)\.catch/);
+});
+
 test('CSP: unsafe-inline を使わず、外部へ接続しない（meta で効かない frame-ancestors は書かない）', () => {
   const m = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/);
   assert.ok(m, 'CSP の meta がない');

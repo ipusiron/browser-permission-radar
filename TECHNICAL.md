@@ -139,7 +139,7 @@ const registration = await waitActive(await navigator.serviceWorker.register('sw
 await registration.sync.register('bpr-test-sync');
 ```
 
-`sw.js`は`install`・`activate`・`sync`だけを受け取り、`fetch`を横取りせず、通信もしません。「Cleanup」は`getRegistrations()`の登録をすべて`unregister()`します。
+`sw.js`は`install`・`activate`・`sync`だけを受け取り、`fetch`を横取りせず、通信もしません。「Cleanup」はこのツールのディレクトリをスコープとし、登録されているワーカーがすべてこのツールの`sw.js`である場合に限り、登録を解除します。
 
 ---
 
